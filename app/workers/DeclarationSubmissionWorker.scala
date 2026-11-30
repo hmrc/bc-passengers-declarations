@@ -98,7 +98,6 @@ class DeclarationSubmissionWorker @Inject() (
   private def checkRedelivery(d: Declaration): Future[List[Declaration]] =
     if (staleLockTimestamp(d).isEmpty) Future.successful(List(d))
     else {
-      // Another ECS task may have sent this declaration between selection and lock acquisition.
       declarationsRepository
         .get(d.chargeReference)
         .recover { case NonFatal(error) =>
