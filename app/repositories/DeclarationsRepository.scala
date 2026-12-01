@@ -221,15 +221,6 @@ class DefaultDeclarationsRepository @Inject() (
       )
       .toFuture()
 
-  override def markOutstandingAsSent(ref: ChargeReference, correlationId: String): Future[Long] =
-    collection
-      .updateOne(
-        and(equal("_id", ref.toString), equal("correlationId", correlationId), equal("sentToEtmp", false)),
-        Updates.set("sentToEtmp", true)
-      )
-      .toFuture()
-      .map(_.getModifiedCount)
-
   override def setAmendSentToEtmp(id: ChargeReference, amendSentToEtmp: Boolean): Future[Declaration] =
     collection
       .findOneAndUpdate(
@@ -374,7 +365,6 @@ trait DeclarationsRepository {
   def setState(id: ChargeReference, state: State): Future[Declaration]
   def setAmendState(id: ChargeReference, amendState: State): Future[Declaration]
   def setSentToEtmp(id: ChargeReference, sentToEtmp: Boolean): Future[Declaration]
-  def markOutstandingAsSent(ref: ChargeReference, correlationId: String): Future[Long]
   def setAmendSentToEtmp(id: ChargeReference, amendSentToEtmp: Boolean): Future[Declaration]
   def unpaidDeclarations: Source[Declaration, NotUsed]
   def unpaidAmendments: Source[Declaration, NotUsed]
