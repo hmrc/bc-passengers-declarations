@@ -79,7 +79,7 @@ class AmendmentSubmissionWorker @Inject() (
                         declarationsRepository.setAmendSentToEtmp(declaration.chargeReference, amendSentToEtmp = true)
                       case SubmissionResponse.Error | CMASubmissionResponse.Error | HipSubmissionResponse.Error    =>
                         logger.error(
-                          s"""PNGRS_DES_SUBMISSION_FAILURE call to DES (EIS) is failed.
+                          s"""PNGRS_HIP_SUBMISSION_FAILURE call to HIP (EIS) is failed.
                               |ChargeReference:  ${declaration.chargeReference},
                               |CorrelationId:  ${declaration.amendCorrelationId
                               .getOrElse("amendCorrelationId is not available in Mongo")}""".stripMargin.replace("\n", " ")
@@ -90,7 +90,7 @@ class AmendmentSubmissionWorker @Inject() (
                         Future.successful(())
                       case SubmissionResponse.Failed | CMASubmissionResponse.Failed | HipSubmissionResponse.Failed =>
                         logger.error(
-                          s"""PNGRS_DES_SUBMISSION_FAILURE BAD Request is received from DES (EIS)
+                          s"""PNGRS_HIP_SUBMISSION_FAILURE BAD Request is received from HIP (EIS)
                               |ChargeReference:  ${declaration.chargeReference},
                               |CorrelationId:  ${declaration.amendCorrelationId
                               .getOrElse("amendCorrelationId is not available in Mongo")}""".stripMargin.replace("\n", " ")
