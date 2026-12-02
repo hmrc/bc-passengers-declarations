@@ -112,18 +112,6 @@ class DefaultLockRepository @Inject() (
       case _                      => false
     }
 
-  override def removeMatchingLegacyLock(id: Int, timestamp: String): Future[Boolean] =
-    collection
-      .deleteOne(
-        Filters.and(
-          equal("_id", id),
-          Filters.exists("lastUpdatedDate", false),
-          equal("lastUpdated", timestamp)
-        )
-      )
-      .toFuture()
-      .map(_.getDeletedCount == 1)
-
   override def removeLegacyLocksOlderThanTtl(ttlSeconds: Long = 300): Future[Long] = {
 
     val threshold = LocalDateTime.now(ZoneOffset.UTC).minusSeconds(ttlSeconds)
@@ -141,6 +129,5 @@ trait LockRepository {
   def lock(id: Int): Future[Boolean]
   def release(id: Int): Future[Unit]
   def isLocked(id: Int): Future[Boolean]
-  def removeMatchingLegacyLock(id: Int, timestamp: String): Future[Boolean]
   def removeLegacyLocksOlderThanTtl(ttlSeconds: Long): Future[Long]
 }

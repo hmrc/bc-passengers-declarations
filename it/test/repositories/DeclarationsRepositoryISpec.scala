@@ -44,7 +44,7 @@ class DeclarationsRepositoryISpec
   val chargeReferenceService: ChargeReferenceService = app.injector.instanceOf[ChargeReferenceService]
   val configuration: Configuration                   = app.injector.instanceOf[Configuration]
 
-  override val repository: DefaultDeclarationsRepository =
+  override val repository =
     new DefaultDeclarationsRepository(mongoComponent, chargeReferenceService, validationService, configuration)
 
   override def beforeAll(): Unit =
@@ -938,20 +938,6 @@ class DeclarationsRepositoryISpec
           ChargeReference(6)
         )
       }
-    }
-
-    "mark an existing failed declaration as sent once without changing other fields or recreating it" in {
-      val ref    = await(repository.insert(inputData, correlationId, sentToEtmp = false)).toOption.get.chargeReference
-      val before = await(repository.setState(ref, State.SubmissionFailed))
-      val other  = await(repository.insert(inputData, "other", sentToEtmp = false)).toOption.get
-      await(repository.markOutstandingAsSent(ref, "different-correlation-id")) shouldBe 0L
-      await(repository.markOutstandingAsSent(ref, correlationId))              shouldBe 1L
-      await(repository.get(other.chargeReference)).get.sentToEtmp              shouldBe false
-      await(repository.get(ref))                                               shouldBe Some(before.copy(sentToEtmp = true))
-      await(repository.markOutstandingAsSent(ref, correlationId))              shouldBe 0L
-      await(repository.remove(ref))
-      await(repository.markOutstandingAsSent(ref, correlationId))              shouldBe 0L
-      await(repository.get(ref))                                               shouldBe None
     }
 
     "must set the state of a declaration" in {

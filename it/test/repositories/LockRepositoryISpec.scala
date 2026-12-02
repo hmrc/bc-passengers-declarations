@@ -18,7 +18,6 @@ package repositories
 
 import helpers.IntegrationSpecCommonBase
 import models.Lock
-import org.bson.BsonDocument
 import org.mongodb.scala.Document
 import play.api.test.Helpers._
 import uk.gov.hmrc.mongo.test.DefaultPlayMongoRepositorySupport
@@ -28,7 +27,7 @@ import scala.concurrent.ExecutionContext.Implicits.global
 
 class LockRepositoryISpec extends IntegrationSpecCommonBase with DefaultPlayMongoRepositorySupport[Lock] {
 
-  override val repository: DefaultLockRepository = new DefaultLockRepository(mongoComponent)
+  override val repository = new DefaultLockRepository(mongoComponent)
 
   override lazy val checkTtlIndex: Boolean = false // each lock defines it's own expiry, so doesn't rely on ttl indexes
 
@@ -48,32 +47,6 @@ class LockRepositoryISpec extends IntegrationSpecCommonBase with DefaultPlayMong
       val result = await(repository.asInstanceOf[LockRepository].lock(0))
 
       result shouldBe false
-    }
-
-    "remove only the matching legacy lock and preserve a fresh lock on a second run" in {
-      val raw       = repository.collection.withDocumentClass[BsonDocument]()
-      val timestamp = "2020-11-02T15:55:24.065945"
-      await(raw.insertOne(BsonDocument.parse(s"""{"_id":17,"lastUpdated":"$timestamp"}""")).toFuture())
-      await(raw.insertOne(BsonDocument.parse(s"""{"_id":18,"lastUpdated":"$timestamp"}""")).toFuture())
-
-      await(repository.removeMatchingLegacyLock(17, "2020-11-02T15:55:24.911297")) shouldBe false
-      await(repository.removeMatchingLegacyLock(17, timestamp))                    shouldBe true
-      await(repository.lock(17))                                                   shouldBe true
-      await(repository.removeMatchingLegacyLock(17, timestamp))                    shouldBe false
-      await(repository.lock(17))                                                   shouldBe false
-      await(repository.lock(18))                                                   shouldBe false
-    }
-
-    "preserve a lock with lastUpdatedDate even when its legacy text matches" in {
-      val raw       = repository.collection.withDocumentClass[BsonDocument]()
-      val timestamp = "2020-11-02T15:55:24.065945"
-      await(
-        raw
-          .insertOne(BsonDocument.parse(s"""{"_id":17,"lastUpdated":"$timestamp","lastUpdatedDate":null}"""))
-          .toFuture()
-      )
-      await(repository.removeMatchingLegacyLock(17, timestamp)) shouldBe false
-      await(repository.lock(17))                                shouldBe false
     }
 
     "must ensure indices" in {
