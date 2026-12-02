@@ -72,17 +72,17 @@ object CMASubmissionResponse {
             Submitted
           case BAD_REQUEST           =>
             logger.error(
-              s"PNGRS_HIP_SUBMISSION_FAILURE bad request from HIP (EIS); status=${response.status}. Body: ${response.body}"
+              s"PNGRS_DES_SUBMISSION_FAILURE bad request from DES (EIS); status=${response.status}. Body: ${response.body}"
             )
             Failed
           case INTERNAL_SERVER_ERROR =>
             logger.error(
-              s"PNGRS_HIP_SUBMISSION_FAILURE internal server error from HIP (EIS), status=${response.status}. Body: ${response.body}"
+              s"PNGRS_DES_SUBMISSION_FAILURE internal server error from DES (EIS), status=${response.status}. Body: ${response.body}"
             )
             Error
           case _                     =>
             logger.error(
-              s"PNGRS_HIP_SUBMISSION_FAILURE call to HIP (EIS) is failed, Response Code is : ${response.status}"
+              s"PNGRS_DES_SUBMISSION_FAILURE call to DES (EIS) is failed, Response Code is : ${response.status}"
             )
             Error
         }
