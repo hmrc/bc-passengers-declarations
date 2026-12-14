@@ -23,6 +23,8 @@ import models.ChargeReference
 import models.declarations.{Declaration, State}
 import org.apache.pekko.stream.Materializer
 import org.mongodb.scala.model.Filters
+import org.scalatest.concurrent.Eventually
+import org.scalatest.time.{Millis, Seconds, Span}
 import play.api.{Application, Configuration}
 import play.api.inject.guice.GuiceApplicationBuilder
 import play.api.libs.json.Json
@@ -179,9 +181,10 @@ class PaymentTimeoutWorkerISpec
         "Declaration 0 is stale, deleting"
       )
 
-      val remaining = repository.collection.find()
-
-      await(remaining.collect().toFuture().map(_.toList)).size shouldBe 2
+      // The worker deletes without waiting, so allow time for the last delete to land
+      Eventually.eventually(Eventually.timeout(Span(5, Seconds)), Eventually.interval(Span(50, Millis))) {
+        await(repository.collection.find().collect().toFuture().map(_.toList)).size shouldBe 2
+      }
     }
 
     "must not log locked stale records" in {
