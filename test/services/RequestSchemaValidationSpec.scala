@@ -20,7 +20,7 @@ import helpers.Constants
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 import org.scalatestplus.play.guice.GuiceOneAppPerSuite
-import play.api.libs.json.Json
+import play.api.libs.json.{JsArray, JsObject, JsString, Json}
 import play.api.test.Injecting
 
 class RequestSchemaValidationSpec
@@ -71,6 +71,56 @@ class RequestSchemaValidationSpec
       )
 
       validator.validate(invalid) should not be empty
+    }
+  }
+
+  "the request schema valueCurrencyName" when {
+
+    val itemSections: Seq[(String, String, JsObject)] = Seq(
+      ("declarationAlcohol", "declarationItemAlcohol", declarationAlcohol),
+      ("declarationTobacco", "declarationItemTobacco", declarationTobacco),
+      ("declarationOther", "declarationItemOther", declarationOther),
+      ("declarationVaping", "declarationItemVaping", declarationVaping)
+    )
+
+    def withCurrencyName(section: String, itemsKey: String, sectionData: JsObject, name: String): JsObject = {
+      val items        = (sectionData \ itemsKey)
+        .as[JsArray]
+        .value
+        .map(_.as[JsObject] + ("valueCurrencyName" -> JsString(name)))
+      val updatedItems = sectionData + (itemsKey -> JsArray(items))
+
+      declarationDataWithVaping.deepMerge(
+        Json.obj("simpleDeclarationRequest" -> Json.obj("requestDetail" -> Json.obj(section -> updatedItems)))
+      )
+    }
+
+    val congoleseFrancsEnglish = "Democratic Republic of Congo francs (CDF)"
+    val congoleseFrancsWelsh   = "Ffranc Gweriniaeth Ddemocrataidd y Congo (CDF)"
+
+    itemSections.foreach { case (section, itemsKey, sectionData) =>
+      s"the item is in $section" should {
+
+        s"accept the English CDF currency name (${congoleseFrancsEnglish.length} characters)" in {
+          validator.validate(withCurrencyName(section, itemsKey, sectionData, congoleseFrancsEnglish)) shouldBe empty
+        }
+
+        s"accept the Welsh CDF currency name (${congoleseFrancsWelsh.length} characters)" in {
+          validator.validate(withCurrencyName(section, itemsKey, sectionData, congoleseFrancsWelsh)) shouldBe empty
+        }
+
+        "accept a currency name of exactly 60 characters" in {
+          validator.validate(withCurrencyName(section, itemsKey, sectionData, "A" * 60)) shouldBe empty
+        }
+
+        "reject a currency name longer than 60 characters" in {
+          validator.validate(withCurrencyName(section, itemsKey, sectionData, "A" * 61)) should not be empty
+        }
+
+        "reject an empty currency name" in {
+          validator.validate(withCurrencyName(section, itemsKey, sectionData, "")) should not be empty
+        }
+      }
     }
   }
 }
