@@ -16,7 +16,7 @@
 
 package workers
 
-import models.declarations.Declaration
+import models.ChargeReference
 import org.apache.pekko.stream.scaladsl.{Keep, Sink, SinkQueueWithCancel, Source}
 import org.apache.pekko.stream.{ActorAttributes, Materializer}
 import play.api.{Configuration, Logger}
@@ -45,26 +45,23 @@ class PaymentTimeoutWorker @Inject() (
     durationValueFromConfig("declarations.payment-no-response-timeout", config)
   private val parallelism: Int               = config.get[Int]("workers.payment-timeout-worker.parallelism")
 
-  val tap: SinkQueueWithCancel[Declaration] = {
+  val tap: SinkQueueWithCancel[ChargeReference] = {
 
     logger.info("Payment timeout worker started")
 
     def timeout: LocalDateTime = LocalDateTime.now(ZoneOffset.UTC).minus(paymentTimeout.toMillis, ChronoUnit.MILLIS)
 
     Source
-      .tick(initialDelay, interval, declarationsRepository.unpaidDeclarations)
-      .flatMapConcat(identity)
-      .collect {
-        case declaration if declaration.lastUpdated.isBefore(timeout) => declaration
-      }
-      .mapAsync(parallelism)(getLock)
-      .mapConcat(lockSuccessful)
-      .map { declaration =>
-        logger.info(s"Declaration ${declaration.chargeReference.value} is stale, deleting")
-
-        declarationsRepository.remove(declaration.chargeReference)
-
-        declaration
+      .tick(initialDelay, interval, ())
+      .flatMapConcat(_ => declarationsRepository.staleUnpaidDeclarations(timeout))
+      .mapAsync(parallelism)(chargeReference => lockRepository.lock(chargeReference.value).map(_ -> chargeReference))
+      .collect { case (true, chargeReference) => chargeReference }
+      .mapAsync(parallelism)(chargeReference =>
+        declarationsRepository.removeIfUnpaid(chargeReference).map(_ -> chargeReference)
+      )
+      .collect { case (true, chargeReference) =>
+        logger.info(s"Declaration ${chargeReference.value} is stale, deleting")
+        chargeReference
       }
       .via(logIfStopped)
       .wireTapMat(Sink.queue())(Keep.right)

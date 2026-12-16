@@ -17,12 +17,14 @@
 package workers
 
 import helpers.Constants
-import models.declarations.Declaration
+import models.ChargeReference
 import org.apache.pekko.stream.Materializer
 import org.apache.pekko.stream.scaladsl.Source
+import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito
 import org.mockito.Mockito.when
 import org.scalatest.BeforeAndAfterEach
+import org.scalatest.concurrent.Eventually
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 import org.scalatestplus.play.guice.GuiceOneAppPerSuite
@@ -30,17 +32,16 @@ import play.api.Configuration
 import play.api.test.Helpers.{await, defaultAwaitTimeout}
 import repositories.{DefaultDeclarationsRepository, DefaultLockRepository}
 
-import java.time.temporal.ChronoUnit
-import java.time.{LocalDateTime, ZoneOffset}
+import java.time.LocalDateTime
 import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.Future
-import scala.concurrent.duration.DurationInt
 
 class PaymentTimeoutWorkerSpec
     extends AnyWordSpec
     with Matchers
     with GuiceOneAppPerSuite
     with BeforeAndAfterEach
+    with Eventually
     with Constants {
 
   val mockDeclarationsRepository: DefaultDeclarationsRepository = Mockito.mock(classOf[DefaultDeclarationsRepository])
@@ -49,6 +50,17 @@ class PaymentTimeoutWorkerSpec
   val config: Configuration = app.injector.instanceOf[Configuration]
 
   implicit val materializer: Materializer = app.injector.instanceOf[Materializer]
+
+  override def beforeEach(): Unit = {
+    super.beforeEach()
+    Mockito.reset(mockDeclarationsRepository, mockLockRepository)
+  }
+
+  private val chargeReference: ChargeReference = ChargeReference(123)
+
+  private def staleDeclarationsAre(chargeReferences: ChargeReference*): Unit =
+    when(mockDeclarationsRepository.staleUnpaidDeclarations(any[LocalDateTime]()))
+      .thenReturn(Source(chargeReferences.toList))
 
   trait Setup {
     lazy val paymentTimeoutWorker: PaymentTimeoutWorker = new PaymentTimeoutWorker(
@@ -60,18 +72,47 @@ class PaymentTimeoutWorkerSpec
 
   "PaymentTimeoutWorker" when {
     ".tap" must {
-      "retrieve unpaid declarations with a State relating to Payment and deletes them from the repository returning each Declaration removed" in new Setup {
+      "delete stale unpaid declarations and return the charge reference of each one removed" in new Setup {
+        staleDeclarationsAre(chargeReference)
+        when(mockLockRepository.lock(chargeReference.value)).thenReturn(Future.successful(true))
+        when(mockDeclarationsRepository.removeIfUnpaid(chargeReference)).thenReturn(Future.successful(true))
 
-        val expiredDate: LocalDateTime = LocalDateTime.now(ZoneOffset.UTC).minus(15.days.toMillis, ChronoUnit.MILLIS)
-        val outDated: Declaration      = declaration.copy(lastUpdated = expiredDate)
-
-        when(mockDeclarationsRepository.unpaidDeclarations).thenReturn(Source(Vector(outDated)))
-        when(mockLockRepository.lock(outDated.chargeReference.value)).thenReturn(Future.successful(true))
-        when(mockDeclarationsRepository.remove(outDated.chargeReference)).thenReturn(Future.successful(Some(outDated)))
-
-        await(paymentTimeoutWorker.tap.pull()) shouldBe Some(outDated)
+        await(paymentTimeoutWorker.tap.pull()) shouldBe Some(chargeReference)
       }
 
+      "skip a stale declaration that is locked" in new Setup {
+        val unlocked: ChargeReference = ChargeReference(456)
+        staleDeclarationsAre(chargeReference, unlocked)
+        when(mockLockRepository.lock(chargeReference.value)).thenReturn(Future.successful(false))
+        when(mockLockRepository.lock(unlocked.value)).thenReturn(Future.successful(true))
+        when(mockDeclarationsRepository.removeIfUnpaid(unlocked)).thenReturn(Future.successful(true))
+
+        await(paymentTimeoutWorker.tap.pull()) shouldBe Some(unlocked)
+        Mockito.verify(mockDeclarationsRepository, Mockito.never()).removeIfUnpaid(chargeReference)
+      }
+
+      "skip a stale declaration that is no longer unpaid when it is deleted" in new Setup {
+        val stillUnpaid: ChargeReference = ChargeReference(456)
+        staleDeclarationsAre(chargeReference, stillUnpaid)
+        when(mockLockRepository.lock(any[Int]())).thenReturn(Future.successful(true))
+        when(mockDeclarationsRepository.removeIfUnpaid(chargeReference)).thenReturn(Future.successful(false))
+        when(mockDeclarationsRepository.removeIfUnpaid(stillUnpaid)).thenReturn(Future.successful(true))
+
+        await(paymentTimeoutWorker.tap.pull()) shouldBe Some(stillUnpaid)
+      }
+
+      "look for declarations last updated before the payment timeout" in new Setup {
+        staleDeclarationsAre()
+        val captor = org.mockito.ArgumentCaptor.forClass(classOf[LocalDateTime])
+
+        paymentTimeoutWorker.tap
+
+        eventually {
+          Mockito.verify(mockDeclarationsRepository).staleUnpaidDeclarations(captor.capture())
+        }
+        val expected = LocalDateTime.now(java.time.ZoneOffset.UTC).minusDays(14)
+        java.time.Duration.between(captor.getValue, expected).abs().toMinutes shouldBe 0L
+      }
     }
   }
 
