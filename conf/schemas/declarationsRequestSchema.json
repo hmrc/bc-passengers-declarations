@@ -370,7 +370,7 @@
 					"$ref": "#/definitions/DecimalString13.2"
 				},
 				"valueCurrencyName": {
-					"$ref": "#/definitions/String40"
+					"$ref": "#/definitions/String60"
 				},
 				"originCountryName": {
 					"$ref": "#/definitions/String60"
@@ -430,7 +430,7 @@
 					"$ref": "#/definitions/DecimalString13.2"
 				},
 				"valueCurrencyName": {
-					"$ref": "#/definitions/String40"
+					"$ref": "#/definitions/String60"
 				},
 				"originCountryName": {
 					"$ref": "#/definitions/String60"
@@ -490,7 +490,7 @@
 					"$ref": "#/definitions/DecimalString13.2"
 				},
 				"valueCurrencyName": {
-					"$ref": "#/definitions/String40"
+					"$ref": "#/definitions/String60"
 				},
 				"originCountryName": {
 					"$ref": "#/definitions/String60"
@@ -571,7 +571,7 @@
 					"$ref": "#/definitions/DecimalString13.2"
 				},
 				"valueCurrencyName": {
-					"$ref": "#/definitions/String40"
+					"$ref": "#/definitions/String60"
 				},
 				"originCountryName": {
 					"$ref": "#/definitions/String60"
