@@ -22,21 +22,23 @@ import models.*
 import models.declarations.{Declaration, State}
 import org.apache.pekko.NotUsed
 import org.apache.pekko.stream.scaladsl.Source
-import org.bson.BsonValue
+import org.bson.{BsonDocument, BsonValue}
 import org.bson.conversions.Bson
 import org.mongodb.scala.model.Aggregates.{`match`, group}
 import org.mongodb.scala.model.Filters.*
 import org.mongodb.scala.model.Indexes.ascending
 import org.mongodb.scala.model.*
-import play.api.Configuration
+import play.api.{Configuration, Logger}
 import play.api.libs.json.{JsArray, JsObject, Json}
 import services.{ChargeReferenceService, ValidationService, Validator}
 import uk.gov.hmrc.mongo.MongoComponent
 import uk.gov.hmrc.mongo.play.json.{Codecs, PlayMongoRepository}
 
 import java.time.{LocalDateTime, ZoneOffset}
+import java.util.Date
 import scala.concurrent.duration.DurationInt
 import scala.concurrent.{Await, ExecutionContext, Future}
+import scala.util.Try
 
 @Singleton
 class DefaultDeclarationsRepository @Inject() (
@@ -60,6 +62,8 @@ class DefaultDeclarationsRepository @Inject() (
     with DeclarationsRepository {
 
   override lazy val requiresTtlIndex: Boolean = false
+
+  private val logger: Logger = Logger(this.getClass)
 
   private def validator(schemaVersion: String): Validator = {
     val schema = config.get[String](s"declarations.schemas.$schemaVersion")
@@ -230,16 +234,54 @@ class DefaultDeclarationsRepository @Inject() (
       )
       .toFuture()
 
+  private val unpaidStateFilter: Bson =
+    or(
+      equal("state", "pending-payment"),
+      equal("state", "payment-cancelled"),
+      equal("state", "payment-failed")
+    )
+
   override def unpaidDeclarations: Source[Declaration, NotUsed] =
     Source.fromPublisher {
-      collection.find(
-        or(
-          equal("state", "pending-payment"),
-          equal("state", "payment-cancelled"),
-          equal("state", "payment-failed")
-        )
-      )
+      collection.find(unpaidStateFilter)
     }
+
+  /*
+   * Only the _id is read, so documents that can no longer be decoded as a Declaration
+   * (e.g. created before journeyData/sentToEtmp became mandatory) are still found and timed out.
+   * lastUpdated is normally stored as an ISO-8601 string, which sorts chronologically; a BSON date
+   * is matched as well in case any legacy document stores it that way.
+   */
+  override def staleUnpaidDeclarations(olderThan: LocalDateTime): Source[ChargeReference, NotUsed] = {
+    val lastUpdatedBefore = or(
+      lt("lastUpdated", olderThan.toString),
+      lt("lastUpdated", Date.from(olderThan.toInstant(ZoneOffset.UTC)))
+    )
+
+    Source
+      .fromPublisher(
+        collection
+          .find[BsonDocument](and(unpaidStateFilter, lastUpdatedBefore))
+          .projection(Projections.include("_id"))
+      )
+      .mapConcat { document =>
+        val id = Try(document.getString("_id").getValue).toOption
+        id.flatMap(ChargeReference.apply) match {
+          case Some(chargeReference) => List(chargeReference)
+          case None                  =>
+            logger.warn(
+              s"Skipping declaration with invalid _id: ${document.get("_id")}"
+            )
+            Nil
+        }
+      }
+  }
+
+  override def removeIfUnpaid(id: ChargeReference): Future[Boolean] =
+    collection
+      .deleteOne(and(equal("_id", Codecs.toBson(id)), unpaidStateFilter))
+      .toFuture()
+      .map(_.getDeletedCount == 1)
 
   override def unpaidAmendments: Source[Declaration, NotUsed] =
     Source.fromPublisher {
@@ -367,6 +409,8 @@ trait DeclarationsRepository {
   def setSentToEtmp(id: ChargeReference, sentToEtmp: Boolean): Future[Declaration]
   def setAmendSentToEtmp(id: ChargeReference, amendSentToEtmp: Boolean): Future[Declaration]
   def unpaidDeclarations: Source[Declaration, NotUsed]
+  def staleUnpaidDeclarations(olderThan: LocalDateTime): Source[ChargeReference, NotUsed]
+  def removeIfUnpaid(id: ChargeReference): Future[Boolean]
   def unpaidAmendments: Source[Declaration, NotUsed]
   def paidDeclarationsForEtmp: Source[Declaration, NotUsed]
   def paidAmendmentsForEtmp: Source[Declaration, NotUsed]

@@ -33,7 +33,8 @@ import repositories.{DeclarationsRepository, DefaultDeclarationsRepository, Defa
 import services.{ChargeReferenceService, ValidationService}
 import uk.gov.hmrc.mongo.test.DefaultPlayMongoRepositorySupport
 import utils.WireMockHelper
-import org.mongodb.scala.SingleObservableFuture
+import org.mongodb.scala.bson.{BsonDateTime, BsonString, BsonValue}
+import org.mongodb.scala.{Document, SingleObservableFuture}
 
 import java.time.{LocalDateTime, ZoneOffset}
 import scala.concurrent.ExecutionContext.Implicits.global
@@ -164,10 +165,7 @@ class PaymentTimeoutWorkerISpec
         worker.tap.pull().futureValue.get
       )
 
-      staleDeclarations
-        .map(_.chargeReference) should contain.allOf(ChargeReference(0), ChargeReference(1), ChargeReference(2))
-      staleDeclarations
-        .map(_.state)           should contain.allOf(State.PendingPayment, State.PaymentFailed, State.PaymentCancelled)
+      staleDeclarations should contain.allOf(ChargeReference(0), ChargeReference(1), ChargeReference(2))
 
       val logEvents = List(
         TestLoggerAppender.queue.dequeue(),
@@ -242,8 +240,8 @@ class PaymentTimeoutWorkerISpec
         Configuration(ConfigFactory.load(System.getProperty("config.resource")))
       )
 
-      val declaration = worker.tap.pull().futureValue.get
-      declaration.chargeReference.value shouldBe 1
+      val chargeReference = worker.tap.pull().futureValue.get
+      chargeReference.value shouldBe 1
     }
 
     "must lock stale records when it processes them" in {
@@ -350,6 +348,84 @@ class PaymentTimeoutWorkerISpec
       assertThrows[TimeoutException] {
         await(worker.tap.pull())
       }
+    }
+    "must delete stale legacy declarations that cannot be read as a Declaration" in {
+      TestLoggerAppender.queue.dequeueAll(_ => true)
+
+      val old          = LocalDateTime.now(ZoneOffset.UTC).minusDays(30)
+      val legacyStale  = ChargeReference(10)
+      val legacyDate   = ChargeReference(11)
+      val legacyRecent = ChargeReference(12)
+      val legacyPaid   = ChargeReference(13)
+
+      // Pre-2021 shape: no journeyData and no sentToEtmp, so it can't be decoded as a Declaration
+      def legacy(chargeReference: ChargeReference, state: String, lastUpdated: BsonValue): Document =
+        Document(
+          "_id"           -> chargeReference.toString,
+          "state"         -> state,
+          "correlationId" -> correlationId,
+          "data"          -> Document(),
+          "lastUpdated"   -> lastUpdated
+        )
+
+      await(
+        mongoComponent.database
+          .getCollection("declarations")
+          .insertMany(
+            Seq(
+              legacy(legacyStale, "pending-payment", BsonString(old.toString)),
+              legacy(legacyDate, "payment-failed", BsonDateTime(old.toInstant(ZoneOffset.UTC).toEpochMilli)),
+              legacy(legacyRecent, "pending-payment", BsonString(LocalDateTime.now(ZoneOffset.UTC).toString)),
+              legacy(legacyPaid, "paid", BsonString(old.toString))
+            )
+          )
+          .toFuture()
+      )
+
+      val worker = new PaymentTimeoutWorker(
+        repository.asInstanceOf[DeclarationsRepository],
+        lockRepository,
+        configuration
+      )
+
+      List(worker.tap.pull().futureValue.get, worker.tap.pull().futureValue.get) should contain.allOf(
+        legacyStale,
+        legacyDate
+      )
+
+      val remainingIds = await(
+        mongoComponent.database.getCollection("declarations").find().collect().toFuture()
+      ).map(_("_id").asString().getValue)
+
+      remainingIds should contain theSameElementsAs Seq(legacyRecent.toString, legacyPaid.toString)
+    }
+
+    "must not delete a declaration that was paid after it was picked up" in {
+      val chargeReference        = ChargeReference(20)
+      val declarationsRepository = repository.asInstanceOf[DeclarationsRepository]
+
+      await(
+        repository.collection
+          .insertOne(
+            Declaration(
+              chargeReference,
+              State.Paid,
+              None,
+              sentToEtmp = false,
+              None,
+              correlationId,
+              None,
+              Json.obj(),
+              Json.obj(),
+              None,
+              LocalDateTime.now(ZoneOffset.UTC).minusMinutes(5)
+            )
+          )
+          .toFuture()
+      )
+
+      declarationsRepository.removeIfUnpaid(chargeReference).futureValue shouldBe false
+      declarationsRepository.get(chargeReference).futureValue            shouldBe defined
     }
   }
 }
